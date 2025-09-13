@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full bg-gray-100">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Codex - Growth Everyday!</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        .quadrant-title {
+            padding: 8px 12px;
+            font-weight: 600;
+            border-radius: 6px 6px 0 0;
+            color: white;
+        }
+        .task-item {
+            cursor: grab;
+            transition: background-color 0.2s, box-shadow 0.2s;
+        }
+        .task-item:active { cursor: grabbing; }
+        .task-item.dragging {
+            opacity: 0.5;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+        .task-list::-webkit-scrollbar { width: 8px; }
+        .task-list::-webkit-scrollbar-track { background: #f1f1f1; border-radius: 10px; }
+        .task-list::-webkit-scrollbar-thumb { background: #888; border-radius: 10px; }
+        .task-list::-webkit-scrollbar-thumb:hover { background: #555; }
+        
+        .modal-backdrop {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background-color: rgba(0,0,0,0.5); display: flex;
+            justify-content: center; align-items: center; z-index: 50;
+        }
+        .modal-content {
+            background-color: white; padding: 24px; border-radius: 8px;
+            width: 90%; max-width: 500px;
+        }
+        .subtask-item.completed span {
+            text-decoration: line-through; color: #9ca3af;
+        }
+    </style>
+</head>
+<body class="h-screen flex flex-col antialiased">
+
+    <!-- Header -->
+    <header class="bg-white shadow-sm flex-shrink-0 z-10">
+        <div class="max-w-7xl mx-auto py-3 px-4 sm:px-6 lg:px-8 flex justify-between items-center">
+            <div>
+                <h1 id="header-title" class="text-xl font-bold text-gray-900">Codex - Growth Everyday!</h1>
+                <p id="space-trek-quote" class="text-sm text-gray-500 italic mt-1"></p>
+            </div>
+            <div class="flex items-center space-x-4">
+                <button id="add-project-btn" class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-indigo-600 hover:bg-indigo-700">
+                    Add New Project
+                </button>
+                <button id="logout-btn" class="inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50">
+                    Logout
+                </button>
+            </div>
+        </div>
+    </header>
+    
+    <!-- Focus Banner -->
+    <div id="focus-banner" class="hidden bg-indigo-600 text-white p-3 flex-shrink-0 shadow-lg z-20"></div>
+
+    <!-- Main Content -->
+    <main class="flex-grow container mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col min-h-0">
+        <!-- Tabs -->
+        <div class="mb-4 flex-shrink-0">
+            <div class="border-b border-gray-200">
+                <nav id="tabs-container" class="-mb-px flex space-x-6" aria-label="Tabs"></nav>
+            </div>
+        </div>
+
+        <!-- App View Container -->
+        <div id="app-view" class="flex-grow flex flex-col min-h-0">
+            <!-- Project View Container (persistent, toggled with hidden class) -->
+            <div id="project-view" class="hidden flex flex-col h-full">
+                <div id="project-header" class="mb-4 flex-shrink-0"></div>
+                <div id="quadrant-grid" class="grid grid-cols-1 lg:grid-cols-2 gap-4 flex-grow min-h-0"></div>
+                <div id="project-controls" class="mt-4 flex-shrink-0"></div>
+            </div>
+    
+            <!-- Other View Container (persistent, toggled with hidden class) -->
+            <div id="other-view" class="hidden bg-white p-6 rounded-lg shadow flex flex-col">
+                 <h2 id="other-view-title" class="text-xl font-bold text-gray-800 mb-4 flex-shrink-0"></h2>
+                 <div id="other-view-content" class="text-gray-700 flex-grow overflow-y-auto"></div>
+            </div>
+        </div>
+    </main>
+    
+    <!-- Modal Template -->
+    <div class="modal-backdrop hidden"></div>
+    
+<script>
+// --- CONFIGURATION ---
+const API_BASE_URL = 'http://127.0.0.1:5000';
+const QUADRANT_CONFIG = {
+    "Urgent & Important": { bg: "bg-red-500", text: "text-red-800", border: "border-red-200" },
+    "Not Urgent & Important": { bg: "bg-green-500", text: "text-green-800", border: "border-green-200" },
+    "Urgent & Not Important": { bg: "bg-yellow-400", text: "text-yellow-800", border: "border-yellow-200" },
+    "Not Urgent & Not Important": { bg: "bg-gray-400", text: "text-gray-800", border: "border-gray-200" }
+};
+const PROJECT_COLORS = [
+    { bg: "#E3F2FD", text: "#1E88E5" }, { bg: "#E8F5E9", text: "#43A047" },
+    { bg: "#FFFDE7", text: "#FBC02D" }, { bg: "#FBE9E7", text: "#F4511E" },
+    { bg: "#EDE7F6", text: "#5E35B1" }, { bg: "#E0F7FA", text: "#00ACC1" }
+];
+
+// --- APPLICATION STATE & LOGIC ---
+class CodexApp {
+    constructor() {
+        this.projects = {};
+        this.completedTasks = [];
+        this.todayTaskIds = [];
+        this.taskCounter = 0;
+        this.activeTab = 'Today';
+        this.draggedTask = null;
+        this.userName = null;
+        this.focusTaskId = null;
+        this.focusTimerInterval = null;
+        this.focusTimeRemaining = 0;
+        this.isFocusPaused = false;
+        
+        document.querySelector('.modal-backdrop').innerHTML = `<div class="modal-content"><h3 id="modal-title" class="text-lg leading-6 font-medium text-gray-900 mb-4"></h3><div id="modal-body"></div><div id="modal-footer" class="mt-5 sm:mt-6 sm:grid sm:grid-cols-2 sm:gap-3 sm:grid-flow-row-dense"></div></div>`;
+        document.getElementById('focus-banner').innerHTML = `<div class="container mx-auto flex justify-between items-center"><div class="flex items-center"><span class="font-bold mr-4">FOCUS MODE:</span><p id="focus-task-name"></p></div><div class="flex items-center space-x-4"><span id="focus-timer" class="text-2xl font-mono font-bold"></span><button id="focus-pause-resume" class="px-3 py-1 bg-indigo-500 rounded hover:bg-indigo-400 text-sm">Pause</button><button id="focus-end" class="px-3 py-1 bg-red-500 rounded hover:bg-red-400 text-sm">End Focus</button></div></div>`;
+
+        this.initApp();
+    }
+    
+    async initApp() {
+        await this.loadData();
+        this.initEventListeners();
+        this.render();
+        this.displaySpaceTrekQuote();
+        this.promptForNameIfNeeded();
+    }
+
+    displaySpaceTrekQuote() {
+        const quotes = ["To boldly grow where no one has grown before.", "Productivity... the final frontier.", "Engage! Your tasks await."];
+        const quoteEl = document.getElementById('space-trek-quote');
+        if (quoteEl) quoteEl.textContent = `"${quotes[Math.floor(Math.random() * quotes.length)]}"`;
+    }
+
+    async loadData() {
+        try {
+            const response = await fetch(`${API_BASE_URL}/api/data`);
+            if(response.status === 401) { window.location.href = '/login'; return; }
+            if (!response.ok) throw new Error('Could not fetch data');
+            const data = await response.json();
+            this.projects = data.projects || {};
+            this.completedTasks = data.completedTasks || [];
+            this.todayTaskIds = data.todayTaskIds || [];
+            this.taskCounter = data.taskCounter || 0;
+            this.activeTab = data.activeTab || 'Today';
+            this.userName = data.userName || null;
+        } catch (error) { console.error("Failed to load data:", error); }
+    }
+
+    async saveData() {
+        const data = {
+            projects: this.projects, completedTasks: this.completedTasks,
+            todayTaskIds: this.todayTaskIds, taskCounter: this.taskCounter,
+            activeTab: this.activeTab, userName: this.userName
+        };
+        try {
+            const response = await fetch(`${API_BASE_URL}/api/data`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data)
+            });
+            if(response.status === 401) { window.location.href = '/login'; }
+        } catch (error) { console.error("Failed to save data:", error); }
+    }
+
+    addProject(name) {
+        if (this.projects[name] || ['Today', 'Completed', 'Master View'].includes(name)) {
+            this.showModal("Error", `<p>A project with the name "${name}" already exists.</p>`); return;
+        }
+        const color = PROJECT_COLORS[Object.keys(this.projects).length % PROJECT_COLORS.length];
+        this.projects[name] = { name, tasks: {}, quadrants: {}, color };
+        Object.keys(QUADRANT_CONFIG).forEach(q => this.projects[name].quadrants[q] = []);
+        this.activeTab = name;
+        this.saveData().then(() => this.render());
+    }
+    
+    addTask(projectName, description, timeEst, quadrant) {
+        this.taskCounter++;
+        const newTask = {
+            id: this.taskCounter, projectName, description, originalTimeEst: timeEst,
+            timeEst, quadrant, progress: 0, creationTime: new Date().toISOString(),
+            completionTime: null, subtasks: []
+        };
+        this.projects[projectName].tasks[newTask.id] = newTask;
+        this.projects[projectName].quadrants[quadrant].push(newTask.id);
+        this.saveData().then(() => this.render());
+    }
+    
+    updateTask(taskId, newDescription, newTimeEst) {
+        const { task } = this.findTaskById(taskId);
+        if (task) {
+            task.description = newDescription;
+            task.originalTimeEst = newTimeEst;
+            this.recalculateProgressFromSubtasks(taskId);
+        }
+    }
+
+    updateProgress(taskId, newProgress) {
+        const { task, project } = this.findTaskById(taskId);
+        if (!task || !project) return;
+        if ((task.subtasks || []).length > 0) { this.showModal("Info", "<p>Progress is managed by subtasks.</p>"); return; }
+        task.progress = newProgress;
+        task.timeEst = Math.ceil(task.originalTimeEst * (100 - task.progress) / 100);
+        if (task.progress >= 100 && !task.completionTime) {
+            task.completionTime = new Date().toISOString();
+            this.completedTasks.push(task);
+            delete project.tasks[taskId];
+            Object.keys(project.quadrants).forEach(q => { project.quadrants[q] = project.quadrants[q].filter(id => id !== taskId); });
+            this.todayTaskIds = this.todayTaskIds.filter(id => id !== taskId);
+            this.showModal("Task Complete!", `<p><b>${task.description}</b> moved to Completed.</p>`);
+        }
+        this.saveData().then(() => this.render());
+    }
+    
+    moveTaskToProject(taskId, newProjectName) {
+        const { task, project: sourceProject } = this.findTaskById(taskId);
+        if(task && this.projects[newProjectName]) {
+            delete sourceProject.tasks[taskId];
+            Object.keys(sourceProject.quadrants).forEach(q => { sourceProject.quadrants[q] = sourceProject.quadrants[q].filter(id => id !== taskId); });
+            task.projectName = newProjectName;
+            const destProject = this.projects[newProjectName];
+            destProject.tasks[taskId] = task;
+            destProject.quadrants["Not Urgent & Not Important"].push(taskId);
+            this.saveData().then(() => this.render());
+        }
+    }
+
+    findTaskById(taskId) {
+        for (const projectName in this.projects) {
+            if (this.projects[projectName].tasks[taskId]) { return { task: this.projects[projectName].tasks[taskId], project: this.projects[projectName] }; }
+        }
+        const completed = this.completedTasks.find(t => t.id === taskId);
+        if (completed) return { task: completed, project: null };
+        return { task: null, project: null };
+    }
+
+    render() {
+        this.renderHeader(); this.renderTabs(); this.renderActiveView(); this.renderFocusBanner();
+    }
+
+    renderHeader() {
+        const headerTitle = document.getElementById('header-title');
+        if (this.userName) {
+            headerTitle.innerHTML = `Codex - Welcome, <span class="text-indigo-600 font-semibold">${this.userName}</span>!`;
+        } else { headerTitle.textContent = 'Codex - Growth Everyday!'; }
+    }
+
+    renderTabs() {
+        const tabsContainer = document.getElementById('tabs-container');
+        const tabOrder = ['Today', 'Completed', 'Master View', ...Object.keys(this.projects)];
+        tabsContainer.innerHTML = '';
+        tabOrder.forEach(tabName => {
+            const isActive = this.activeTab === tabName;
+            const projectColor = this.projects[tabName]?.color?.text;
+            let activeClasses = 'border-indigo-500 text-indigo-600';
+            if (projectColor) activeClasses = `border-current text-current`;
+            const inactiveClasses = 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300';
+            const tabEl = document.createElement('a');
+            tabEl.href = '#'; tabEl.textContent = tabName;
+            tabEl.className = `whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm ${isActive ? activeClasses : inactiveClasses}`;
+            if (isActive && projectColor) { tabEl.style.color = projectColor; tabEl.style.borderColor = projectColor; }
+            tabEl.addEventListener('click', (e) => { e.preventDefault(); this.activeTab = tabName; this.saveData(); this.render(); });
+            tabsContainer.appendChild(tabEl);
+        });
+    }
+
+    renderActiveView() {
+        const projectView = document.getElementById('project-view');
+        const otherView = document.getElementById('other-view');
+        const isProjectView = this.projects[this.activeTab] || this.activeTab === 'Master View';
+        if (isProjectView) {
+            projectView.classList.remove('hidden'); otherView.classList.add('hidden'); this.renderProjectView();
+        } else {
+            projectView.classList.add('hidden'); otherView.classList.remove('hidden'); this.renderOtherView();
+        }
+    }
+
+    renderProjectView() {
+        const projectHeader = document.getElementById('project-header');
+        const projectControls = document.getElementById('project-controls');
+        const quadrantContainer = document.getElementById('quadrant-grid');
+        projectHeader.innerHTML = ''; projectControls.innerHTML = ''; quadrantContainer.innerHTML = '';
+        const isMasterView = this.activeTab === 'Master View';
+        let tasks = [];
+        if (isMasterView) { tasks = Object.values(this.projects).flatMap(p => Object.values(p.tasks)); }
+        else if(this.projects[this.activeTab]) { tasks = Object.values(this.projects[this.activeTab].tasks); }
+
+        if (!isMasterView && this.projects[this.activeTab]) {
+            projectHeader.innerHTML = `<div class="bg-white p-4 rounded-lg shadow-sm flex flex-wrap items-center gap-4"><input id="new-task-desc" class="flex-grow p-2 border rounded" placeholder="New task description..."><input id="new-task-time" type="number" class="p-2 border rounded w-24" placeholder="Mins"><select id="new-task-quadrant" class="p-2 border rounded">${Object.keys(QUADRANT_CONFIG).map(q => `<option value="${q}">${q}</option>`).join('')}</select><button id="add-task-btn" class="px-4 py-2 bg-indigo-600 text-white rounded hover:bg-indigo-700">Add Task</button></div>`;
+        }
+        
+        Object.keys(QUADRANT_CONFIG).forEach(quadrantName => {
+            const config = QUADRANT_CONFIG[quadrantName];
+            const quadrantEl = document.createElement('div'); quadrantEl.className = 'bg-white rounded-lg shadow flex flex-col min-h-0';
+            const titleEl = document.createElement('h3'); titleEl.className = `quadrant-title ${config.bg} flex-shrink-0`; titleEl.textContent = quadrantName;
+            const taskList = document.createElement('div'); taskList.className = 'task-list p-4 overflow-y-auto flex-grow'; taskList.dataset.quadrant = quadrantName;
+            const quadrantTasks = tasks.filter(t => t.quadrant === quadrantName);
+            quadrantTasks.forEach(task => {
+                const taskEl = document.createElement('div');
+                taskEl.className = `task-item p-3 mb-3 bg-gray-50 rounded-md border ${config.border} shadow-sm`;
+                taskEl.draggable = !isMasterView; taskEl.dataset.taskId = task.id;
+                const completedSubtasks = (task.subtasks || []).filter(st => st.completed).length;
+                const subtaskInfo = (task.subtasks || []).length > 0 ? `<p class="text-xs text-gray-500 mt-1">${completedSubtasks} of ${task.subtasks.length} subtasks complete</p>`: '';
+                taskEl.innerHTML = `<p class="font-semibold text-base ${config.text}">${task.description} ${isMasterView ? `<span class="text-xs font-normal text-gray-500">(${task.projectName})</span>` : ''}</p>${subtaskInfo}<div class="flex justify-between items-center mt-2 text-sm text-gray-600"><span>~${task.timeEst} mins left</span><span class="font-medium">${task.progress}%</span></div><div class="w-full bg-gray-200 rounded-full h-1.5 mt-2"><div class="${config.bg}" style="width: ${task.progress}%"></div></div>`;
+                taskList.appendChild(taskEl);
+            });
+            quadrantEl.appendChild(titleEl); quadrantEl.appendChild(taskList); quadrantContainer.appendChild(quadrantEl);
+        });
+
+        if (!isMasterView && this.projects[this.activeTab]) {
+            projectControls.innerHTML = `<div class="bg-white p-4 rounded-lg shadow-sm flex flex-wrap items-center gap-4 justify-between"><div><span class="font-semibold text-gray-700 mr-2">With selected task:</span><button data-action="focus" class="px-3 py-1 bg-cyan-500 text-white rounded hover:bg-cyan-600 text-sm">Focus</button><button data-action="edit" class="px-3 py-1 bg-blue-500 text-white rounded hover:bg-blue-600 text-sm">Details</button><button data-action="progress" class="px-3 py-1 bg-green-500 text-white rounded hover:bg-green-600 text-sm">Update Progress</button><button data-action="today" class="px-3 py-1 bg-purple-500 text-white rounded hover:bg-purple-600 text-sm">Add to Today</button><button data-action="move" class="px-3 py-1 bg-yellow-500 text-white rounded hover:bg-yellow-600 text-sm">Move</button></div></div>`;
+        }
+    }
+
+    renderOtherView() {
+        const titleEl = document.getElementById('other-view-title');
+        const contentEl = document.getElementById('other-view-content');
+        titleEl.textContent = this.activeTab; contentEl.innerHTML = '';
+        if (this.activeTab === 'Today') {
+            const list = document.createElement('ul'); list.className = 'space-y-3';
+            this.todayTaskIds.forEach(id => {
+                const { task } = this.findTaskById(id);
+                if (task) {
+                    const item = document.createElement('li'); item.className = 'p-3 bg-gray-50 rounded-md border';
+                    item.innerHTML = `<p class="font-semibold">${task.description} <span class="text-xs font-normal text-gray-500">(${task.projectName})</span></p>`;
+                    list.appendChild(item);
+                }
+            });
+            contentEl.appendChild(list);
+        } else if (this.activeTab === 'Completed') { this.renderCompletedView(contentEl); }
+    }
+
+    renderCompletedView(container) {
+        container.innerHTML = `<div class="flex items-center gap-4 mb-4 pb-4 border-b"><label for="start-date-filter" class="text-sm font-medium">From:</label><input type="date" id="start-date-filter" class="p-1 border rounded text-sm"><label for="end-date-filter" class="text-sm font-medium">To:</label><input type="date" id="end-date-filter" class="p-1 border rounded text-sm"><button id="filter-btn" class="px-3 py-1 bg-indigo-600 text-white rounded hover:bg-indigo-700 text-sm">Filter</button><button id="clear-filter-btn" class="px-3 py-1 bg-gray-200 text-gray-700 rounded hover:bg-gray-300 text-sm">Clear</button></div><div id="completed-list-container" class="space-y-4"></div>`;
+        const listContainer = container.querySelector('#completed-list-container');
+        const startDateInput = container.querySelector('#start-date-filter');
+        const endDateInput = container.querySelector('#end-date-filter');
+        const displayTasks = () => {
+            listContainer.innerHTML = '';
+            const startDate = startDateInput.value ? new Date(startDateInput.value) : null;
+            const endDate = endDateInput.value ? new Date(endDateInput.value) : null;
+            if (startDate) startDate.setHours(0, 0, 0, 0); if (endDate) endDate.setHours(23, 59, 59, 999);
+            const filteredTasks = this.completedTasks.filter(task => {
+                const completionDate = new Date(task.completionTime);
+                if (startDate && completionDate < startDate) return false;
+                if (endDate && completionDate > endDate) return false;
+                return true;
+            });
+            if (filteredTasks.length === 0) { listContainer.innerHTML = '<p class="text-gray-500">No completed tasks in this date range.</p>'; return; }
+            const groupedByDate = filteredTasks.reduce((acc, task) => {
+                const date = new Date(task.completionTime).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+                if (!acc[date]) acc[date] = []; acc[date].push(task); return acc;
+            }, {});
+            const sortedDates = Object.keys(groupedByDate).sort((a,b) => new Date(b) - new Date(a));
+            for (const date of sortedDates) {
+                const dateGroupEl = document.createElement('div');
+                dateGroupEl.innerHTML = `<h3 class="text-lg font-semibold text-gray-700 mt-4 border-b pb-1">${date}</h3>`;
+                const listEl = document.createElement('ul'); listEl.className = 'space-y-2 mt-2';
+                groupedByDate[date].forEach(task => {
+                    const item = document.createElement('li'); item.className = 'p-3 bg-green-50 rounded-md border border-green-200';
+                    item.innerHTML = `<p class="font-semibold">${task.description} <span class="text-xs font-normal text-gray-500">(${task.projectName})</span></p>`;
+                    listEl.appendChild(item);
+                });
+                dateGroupEl.appendChild(listEl); listContainer.appendChild(dateGroupEl);
+            }
+        };
+        container.querySelector('#filter-btn').addEventListener('click', displayTasks);
+        container.querySelector('#clear-filter-btn').addEventListener('click', () => { startDateInput.value = ''; endDateInput.value = ''; displayTasks(); });
+        displayTasks();
+    }
+    
+    initEventListeners() {
+        document.getElementById('add-project-btn').addEventListener('click', () => { this.showModal("Add New Project", `<label for="new-project-name" class="block text-sm font-medium text-gray-700">Project Name</label><input type="text" id="new-project-name" class="mt-1 block w-full px-3 py-2 bg-white border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm">`, { text: 'Create', class: 'bg-indigo-600 hover:bg-indigo-700', action: () => { const name = document.getElementById('new-project-name').value; if(name) this.addProject(name); } }, { text: 'Cancel', class: 'bg-white hover:bg-gray-50 text-gray-700 border border-gray-300'}); });
+        document.getElementById('logout-btn').addEventListener('click', async () => { await fetch(`${API_BASE_URL}/logout`, { method: 'POST' }); window.location.href = '/login'; });
+
+        const appView = document.getElementById('app-view');
+        appView.addEventListener('click', (e) => {
+            if (e.target.id === 'add-task-btn') {
+                const desc = document.getElementById('new-task-desc').value;
+                const time = parseInt(document.getElementById('new-task-time').value);
+                const quadrant = document.getElementById('new-task-quadrant').value;
+                if (desc && !isNaN(time)) { this.addTask(this.activeTab, desc, time, quadrant); }
+                else { this.showModal("Input Error", "<p>Please enter a valid description and time.</p>"); }
+            }
+            const action = e.target.dataset.action;
+            if (action) {
+                const selectedTaskEl = document.querySelector('.task-item.ring-2');
+                if (!selectedTaskEl) { this.showModal("No Task Selected", "<p>Please click on a task to select it first.</p>"); return; }
+                const taskId = parseInt(selectedTaskEl.dataset.taskId);
+                this.handleControlAction(action, taskId);
+            }
+            const taskItem = e.target.closest('.task-item');
+            if(taskItem) { document.querySelectorAll('.task-item').forEach(el => el.classList.remove('ring-2', 'ring-indigo-500')); taskItem.classList.add('ring-2', 'ring-indigo-500'); }
+        });
+        appView.addEventListener('dragstart', (e) => { const taskItem = e.target.closest('.task-item'); if (taskItem) { this.draggedTask = parseInt(taskItem.dataset.taskId); taskItem.classList.add('dragging'); } });
+        appView.addEventListener('dragover', (e) => { e.preventDefault(); });
+        appView.addEventListener('drop', (e) => {
+            e.preventDefault();
+            const quadrantEl = e.target.closest('.task-list');
+            if (quadrantEl && this.draggedTask !== null) {
+                const { task, project } = this.findTaskById(this.draggedTask);
+                const oldQuadrant = task.quadrant; const newQuadrant = quadrantEl.dataset.quadrant;
+                if (oldQuadrant !== newQuadrant) {
+                    project.quadrants[oldQuadrant] = project.quadrants[oldQuadrant].filter(id => id !== this.draggedTask);
+                    project.quadrants[newQuadrant].push(this.draggedTask);
+                    task.quadrant = newQuadrant;
+                    this.saveData().then(() => this.render());
+                }
+            }
+            this.draggedTask = null; document.querySelector('.task-item.dragging')?.classList.remove('dragging');
+        });
+        document.getElementById('focus-pause-resume').addEventListener('click', () => this.toggleFocusPause());
+        document.getElementById('focus-end').addEventListener('click', () => this.endFocusSession());
+    }
+
+    handleControlAction(action, taskId) {
+        if (action === 'focus') { this.startFocusSession(taskId); }
+        else if (action === 'edit') { this.showTaskDetailsModal(taskId); }
+        else if (action === 'progress') { const { task } = this.findTaskById(taskId); if ((task.subtasks || []).length > 0) { this.showModal("Info", "<p>This task's progress is managed automatically by its subtasks. Open the task's Details to manage them.</p>"); return; } this.showModal("Update Progress", `<label class="block text-sm font-medium text-gray-700">Progress (0-100)</label><input id="update-progress-val" type="number" value="${task.progress}" min="0" max="100" class="mt-1 block w-full px-3 py-2 border rounded">`, { text: 'Update', class: 'bg-green-600 hover:bg-green-700', action: () => { const newProgress = parseInt(document.getElementById('update-progress-val').value); if (!isNaN(newProgress)) this.updateProgress(taskId, newProgress); } }, { text: 'Cancel', class: 'bg-white hover:bg-gray-50 text-gray-700 border border-gray-300' }); }
+        else if (action === 'today') { if (!this.todayTaskIds.includes(taskId)) { this.todayTaskIds.push(taskId); this.saveData().then(() => this.showModal("Success", "<p>Task added to your Today list.</p>")); } }
+        else if (action === 'move') { const { task } = this.findTaskById(taskId); const projectOptions = Object.keys(this.projects).filter(p => p !== task.projectName); if (projectOptions.length === 0) { this.showModal("Cannot Move", "<p>There are no other projects to move this task to.</p>"); return; } this.showModal("Move to Project", `<label class="block text-sm font-medium text-gray-700">Select new project:</label><select id="move-project-select" class="mt-1 block w-full pl-3 pr-10 py-2 border rounded">${projectOptions.map(p => `<option value="${p}">${p}</option>`).join('')}</select>`, { text: 'Move Task', class: 'bg-yellow-500 hover:bg-yellow-600 text-white', action: () => { const newProject = document.getElementById('move-project-select').value; this.moveTaskToProject(taskId, newProject); } }, { text: 'Cancel', class: 'bg-white hover:bg-gray-50 text-gray-700 border border-gray-300' }); }
+    }
+    
+    showModal(title, bodyHTML, primaryButton, secondaryButton) {
+        const modal = document.querySelector('.modal-backdrop');
+        document.getElementById('modal-title').textContent = title;
+        document.getElementById('modal-body').innerHTML = bodyHTML;
+        const footer = document.getElementById('modal-footer');
+        footer.innerHTML = '';
+        const closeModal = () => modal.classList.add('hidden');
+        if (secondaryButton) { const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = secondaryButton.text; btn.className = `w-full inline-flex justify-center rounded-md border shadow-sm px-4 py-2 text-base font-medium focus:outline-none sm:col-start-1 sm:text-sm ${secondaryButton.class}`; btn.addEventListener('click', () => { if(secondaryButton.action) secondaryButton.action(); closeModal(); }); footer.appendChild(btn); }
+        if (primaryButton) { const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = primaryButton.text; btn.className = `w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 text-base font-medium text-white focus:outline-none sm:col-start-2 sm:text-sm ${primaryButton.class}`; btn.addEventListener('click', () => { if(primaryButton.action) primaryButton.action(); closeModal(); }); footer.appendChild(btn); }
+        else { const okBtn = document.createElement('button'); okBtn.textContent = 'OK'; okBtn.className = 'w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-indigo-600 text-base font-medium text-white hover:bg-indigo-700 focus:outline-none sm:col-start-2 sm:text-sm'; okBtn.addEventListener('click', closeModal); footer.appendChild(okBtn); }
+        modal.classList.remove('hidden');
+        modal.querySelector('input, select')?.focus();
+    }
+    
+    startFocusSession(taskId) { if (this.focusTaskId) { this.showModal("Focus Session Active", "<p>Another focus session is already running.</p>"); return; } const { task } = this.findTaskById(taskId); if (!task || task.timeEst <= 0) { this.showModal("Cannot Start Focus", "<p>Task has no time remaining.</p>"); return; } this.focusTaskId = taskId; this.focusTimeRemaining = task.timeEst * 60; this.isFocusPaused = false; this.startTimer(); this.renderFocusBanner(); }
+    startTimer() { clearInterval(this.focusTimerInterval); this.focusTimerInterval = setInterval(() => { if (!this.isFocusPaused) { this.focusTimeRemaining--; this.renderFocusBanner(); if (this.focusTimeRemaining <= 0) { this.endFocusSession(true); } } }, 1000); }
+    endFocusSession(completed = false) { clearInterval(this.focusTimerInterval); this.focusTaskId = null; this.focusTimerInterval = null; this.isFocusPaused = false; this.focusTimeRemaining = 0; this.renderFocusBanner(); if (completed) { this.showModal("Focus Session Complete!", "<p>Great work!</p>"); } }
+    toggleFocusPause() { this.isFocusPaused = !this.isFocusPaused; this.renderFocusBanner(); }
+    renderFocusBanner() { const banner = document.getElementById('focus-banner'); if (!this.focusTaskId) { banner.classList.add('hidden'); return; } const { task } = this.findTaskById(this.focusTaskId); document.getElementById('focus-task-name').textContent = task.description; const minutes = Math.floor(this.focusTimeRemaining / 60).toString().padStart(2, '0'); const seconds = (this.focusTimeRemaining % 60).toString().padStart(2, '0'); document.getElementById('focus-timer').textContent = `${minutes}:${seconds}`; document.getElementById('focus-pause-resume').textContent = this.isFocusPaused ? 'Resume' : 'Pause'; banner.classList.remove('hidden'); }
+    showTaskDetailsModal(taskId) { const { task } = this.findTaskById(taskId); const body = document.createElement('div'); body.innerHTML = `<div class="space-y-4"><div><label class="block text-sm font-medium text-gray-700">Description</label><input id="edit-desc" value="${task.description}" class="mt-1 block w-full px-3 py-2 border rounded"></div><div><label class="block text-sm font-medium text-gray-700">Original Time (mins)</label><input id="edit-time" type="number" value="${task.originalTimeEst}" class="mt-1 block w-full px-3 py-2 border rounded"></div><hr><div><label class="block text-sm font-medium text-gray-700">Subtasks</label><div id="subtask-list" class="mt-2 space-y-2"></div><div class="mt-2 flex"><input id="new-subtask-desc" class="flex-grow p-2 border rounded-l" placeholder="Add a new subtask..."><button id="add-subtask-btn" class="px-3 py-2 bg-gray-600 text-white rounded-r hover:bg-gray-700 text-sm">Add</button></div></div></div>`; const renderSubtasks = () => { const subtaskListEl = body.querySelector('#subtask-list'); subtaskListEl.innerHTML = ''; (task.subtasks || []).forEach((st, index) => { const item = document.createElement('div'); item.className = `subtask-item flex items-center justify-between p-2 bg-gray-100 rounded ${st.completed ? 'completed' : ''}`; item.innerHTML = `<div class="flex items-center"><input type="checkbox" data-index="${index}" class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500" ${st.completed ? 'checked' : ''}><span class="ml-3 text-sm">${st.text}</span></div><button data-index="${index}" class="text-red-500 hover:text-red-700 text-xs font-bold">X</button>`; subtaskListEl.appendChild(item); }); }; renderSubtasks(); body.addEventListener('click', (e) => { if (e.target.id === 'add-subtask-btn') { const input = body.querySelector('#new-subtask-desc'); if (input.value) { this.addSubtask(taskId, input.value); renderSubtasks(); input.value = ''; } } else if (e.target.type === 'checkbox') { this.toggleSubtask(taskId, parseInt(e.target.dataset.index)); renderSubtasks(); } else if (e.target.tagName === 'BUTTON' && e.target.dataset.index) { this.deleteSubtask(taskId, parseInt(e.target.dataset.index)); renderSubtasks(); } }); this.showModal("Task Details", body.innerHTML, { text: 'Save & Close', class: 'bg-indigo-600 hover:bg-indigo-700', action: () => { const newDesc = document.getElementById('edit-desc').value; const newTime = parseInt(document.getElementById('edit-time').value); if (newDesc && !isNaN(newTime)) { this.updateTask(taskId, newDesc, newTime); } } }, null); document.getElementById('modal-body').addEventListener('click', (e) => { const modalBody = e.currentTarget; if (e.target.id === 'add-subtask-btn') { const input = modalBody.querySelector('#new-subtask-desc'); if (input.value) { this.addSubtask(taskId, input.value); this.showTaskDetailsModal(taskId); } } else if (e.target.type === 'checkbox') { this.toggleSubtask(taskId, parseInt(e.target.dataset.index)); this.showTaskDetailsModal(taskId); } else if (e.target.tagName === 'BUTTON' && e.target.dataset.index) { this.deleteSubtask(taskId, parseInt(e.target.dataset.index)); this.showTaskDetailsModal(taskId); } }); }
+    addSubtask(taskId, text) { const { task } = this.findTaskById(taskId); if (task) { if (!task.subtasks) task.subtasks = []; task.subtasks.push({ text, completed: false }); this.recalculateProgressFromSubtasks(taskId); } }
+    toggleSubtask(taskId, subtaskIndex) { const { task } = this.findTaskById(taskId); if (task && task.subtasks[subtaskIndex]) { task.subtasks[subtaskIndex].completed = !task.subtasks[subtaskIndex].completed; this.recalculateProgressFromSubtasks(taskId); } }
+    deleteSubtask(taskId, subtaskIndex) { const { task } = this.findTaskById(taskId); if (task && task.subtasks[subtaskIndex]) { task.subtasks.splice(subtaskIndex, 1); this.recalculateProgressFromSubtasks(taskId); } }
+    recalculateProgressFromSubtasks(taskId) { const { task } = this.findTaskById(taskId); if (task && (task.subtasks || []).length > 0) { const completedCount = task.subtasks.filter(st => st.completed).length; const newProgress = Math.round((completedCount / task.subtasks.length) * 100); task.progress = newProgress; task.timeEst = Math.ceil(task.originalTimeEst * (100 - task.progress) / 100); if (task.progress == 100 && !task.completionTime) { task.completionTime = new Date().toISOString(); this.completedTasks.push(task); const { project } = this.findTaskById(taskId); delete project.tasks[taskId]; Object.keys(project.quadrants).forEach(q => { project.quadrants[q] = project.quadrants[q].filter(id => id !== taskId); }); this.todayTaskIds = this.todayTaskIds.filter(id => id !== taskId); this.showModal("Task Complete!", `<p><b>${task.description}</b> has been moved to the Completed tab.</p>`); } this.saveData(); this.render(); } else if (task) { this.saveData(); this.render(); } }
+    
+    promptForNameIfNeeded() {
+        if (this.userName === null) {
+            this.showModal("Welcome to Codex!",
+                `<label for="user-name-input" class="block text-sm font-medium text-gray-700">What should we call you?</label>
+                 <input type="text" id="user-name-input" class="mt-1 block w-full px-3 py-2 border rounded" placeholder="Your Name">`,
+                { text: 'Get Started', class: 'bg-indigo-600 hover:bg-indigo-700', action: () => {
+                    const name = document.getElementById('user-name-input').value;
+                    if (name) {
+                        this.userName = name;
+                        this.saveData().then(() => this.render());
+                    }
+                }}
+            );
+        }
+    }
+}
+
+// --- INITIALIZE APP ---
+document.addEventListener('DOMContentLoaded', () => {
+    new CodexApp();
+});
+</script>
+</body>
+</html>
+
